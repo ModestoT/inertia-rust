@@ -7,3 +7,13 @@ pub mod actix {
         encrypt_middleware, facade::is_inertia_response, headers, impls::SessionErrors, middleware,
     };
 }
+
+#[cfg(feature = "axum")]
+mod axum_provider;
+
+#[cfg(feature = "axum")]
+pub mod axum {
+    pub use super::axum_provider::{
+        encrypt_middleware, facade::is_inertia_response, headers, impls::SessionErrors, middleware,
+    };
+}

@@ -32,6 +32,15 @@ pub mod actix {
     pub use super::providers::actix::SessionErrors;
 }
 
+#[cfg(feature = "axum")]
+pub mod axum {
+    pub use super::providers::axum::encrypt_middleware::EncryptHistoryLayer;
+    pub use super::providers::axum::headers::InertiaHeader;
+    pub use super::providers::axum::is_inertia_response;
+    pub use super::providers::axum::middleware::InertiaMiddleware;
+    pub use super::providers::axum::SessionErrors;
+}
+
 pub mod template_resolvers {
     pub use super::features::template_resolvers::*;
     pub use super::template_resolver::TemplateResolver;

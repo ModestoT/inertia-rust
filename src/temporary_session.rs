@@ -21,4 +21,5 @@ impl Default for InertiaTemporarySession {
     }
 }
 
+#[derive(Clone)]
 pub struct InertiaSessionToReflash(pub InertiaTemporarySession);
