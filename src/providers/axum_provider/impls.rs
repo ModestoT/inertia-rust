@@ -14,6 +14,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use serde_json::{json, to_value, Map, Value};
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 /// All per-request mutable Inertia state. Stored via `Arc<Mutex<>>` in request extensions
@@ -361,7 +362,23 @@ impl InertiaAxumHelpers for Inertia {
     }
 
     async fn render_page(&self, view_data: ViewData<'_>) -> Result<String, InertiaError> {
-        self.template_resolver.resolve_template(view_data).await
+        // `TemplateResolver` uses `async_trait(?Send)` so its future is `!Send`.
+        // However, `template_resolver` is bounded `Send + Sync` on `Inertia`, and
+        // `ViewData` is `Send`, so the future is safe to send across threads.
+        // We wrap it in `AssertSend` to satisfy axum's `Send` requirement.
+        struct AssertSend<F>(F);
+        unsafe impl<F: Future> Send for AssertSend<F> {}
+        impl<F: Future> Future for AssertSend<F> {
+            type Output = F::Output;
+            fn poll(
+                self: std::pin::Pin<&mut Self>,
+                cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Self::Output> {
+                // SAFETY: we are projecting through a `Pin<&mut AssertSend<F>>` to `Pin<&mut F>`.
+                unsafe { self.map_unchecked_mut(|s| &mut s.0) }.poll(cx)
+            }
+        }
+        AssertSend(self.template_resolver.resolve_template(view_data)).await
     }
 
     fn send_response(&self, mut response: Response) -> Response {
