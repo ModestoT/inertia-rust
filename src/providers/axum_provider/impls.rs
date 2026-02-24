@@ -485,7 +485,6 @@ impl Inertia {
         let merge_props = get_mergeable_props(&merged_props, reset_key_refs);
         let deferred_props = get_deferred_props(&merged_props, &req_type);
         let resolved_props = resolve_props(&merged_props, &req_type).await?;
-        println!("Getting ssr page, {:?}", resolved_props);
 
         let page = InertiaPage {
             component,
