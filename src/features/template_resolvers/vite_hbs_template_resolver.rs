@@ -3,7 +3,7 @@ use handlebars::Handlebars;
 use serde_json::json;
 use vite_rust::{Vite, ViteMode};
 
-use crate::{template_resolver::TemplateResolver, InertiaError, ViewData};
+use crate::{template_resolver::TemplateResolver, utils::page_container, InertiaError, ViewData};
 
 struct ViteStaticSerializedTags {
     pub scripts: &'static str,
@@ -129,21 +129,7 @@ impl TemplateResolver for ViteHBSTemplateResolver<'_> {
     async fn resolve_template(&self, view_data: ViewData<'_>) -> Result<String, InertiaError> {
         let (inertia_head, inertia_body) = match view_data.ssr_page {
             Some(ssr_page) => (ssr_page.get_head(), ssr_page.get_body()),
-            None => {
-                let stringified_page = match serde_json::to_string(&view_data.page) {
-                    Ok(page) => page,
-                    Err(_) => {
-                        return Err(InertiaError::SerializationError(format!(
-                            "Failed to serialize view_data.page: {:?}",
-                            &view_data.page
-                        )))
-                    }
-                };
-
-                let container = format!("<div id='app' data-page='{}'></div>\n", stringified_page,);
-
-                (String::new(), container)
-            }
+            None => (String::new(), page_container(&view_data.page)?),
         };
 
         let data = json!({
@@ -251,12 +237,75 @@ mod test {
 
             </head>
             <body>
-            <div id='app' data-page='{"component":"Index","props":{"user":{"age":25,"name":"John Doe"}},"url":"http://localhost:3000","version":"1","clearHistory":false,"encryptHistory":false}'></div>
+            <div id='app' data-page='{&quot;component&quot;:&quot;Index&quot;,&quot;props&quot;:{&quot;user&quot;:{&quot;age&quot;:25,&quot;name&quot;:&quot;John Doe&quot;}},&quot;url&quot;:&quot;http://localhost:3000&quot;,&quot;version&quot;:&quot;1&quot;,&quot;clearHistory&quot;:false,&quot;encryptHistory&quot;:false}'></div>
 
             </body>
             </html>
             "#.replace("    ", "").replace("\r\n", "\n").trim()
         );
+    }
+
+    /// Page data echoes the request (its URL, a search term) and holds arbitrary content. Without
+    /// a server-rendered body it is written into the `data-page` attribute, where an unescaped
+    /// apostrophe ends the attribute and anything after it is parsed as markup.
+    #[tokio::test]
+    async fn the_fallback_container_escapes_page_data_for_an_html_attribute() {
+        let vite = Vite::new(
+            ViteConfig::new("tests/common/manifest.json", vec!["www/app.tsx"])
+                .set_force_mode(ViteMode::Manifest),
+        )
+        .await
+        .unwrap();
+        let template_resolver =
+            ViteHBSTemplateResolver::new(vite, "tests/common/root_layout.hbs", false).unwrap();
+        let inertia = get_inertia(template_resolver).await;
+
+        let hostile = "'><meta http-equiv=refresh content=0;url=//evil.example> & \"it's\"";
+        let page = InertiaPage {
+            clear_history: false,
+            encrypt_history: false,
+            component: "Index".into(),
+            deferred_props: None,
+            merge_props: None,
+            props: Map::from_iter(hashmap!["q".into() => json!(hostile)]),
+            url: "/search?q='><b>",
+            version: Some(inertia.get_version()),
+        };
+        let view_data = ViewData {
+            custom_props: Map::from_iter(hashmap!["ssr".into() => false.into()]),
+            page,
+            ssr_page: None,
+        };
+
+        let html = inertia
+            .template_resolver
+            .resolve_template(view_data)
+            .await
+            .unwrap();
+
+        // The attribute's value runs to the first apostrophe after it opens.
+        let start = html.find("data-page='").unwrap() + "data-page='".len();
+        let value = &html[start..start + html[start..].find('\'').unwrap()];
+        assert!(
+            html[start + value.len()..].starts_with("'></div>"),
+            "{html}"
+        );
+        for raw in ['<', '>', '"'] {
+            assert!(!value.contains(raw), "unescaped {raw} in {value}");
+        }
+        assert!(!html.contains("<meta http-equiv=refresh"), "{html}");
+        assert!(!html.contains("<b>"), "{html}");
+
+        // A browser decodes the attribute back to the JSON that was serialised.
+        let decoded = value
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&amp;", "&");
+        let parsed: serde_json::Value = serde_json::from_str(&decoded).unwrap();
+        assert_eq!(parsed["props"]["q"], json!(hostile));
+        assert_eq!(parsed["url"], json!("/search?q='><b>"));
     }
 
     #[tokio::test]

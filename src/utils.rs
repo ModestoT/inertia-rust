@@ -145,3 +145,45 @@ mod tests {
         assert_eq!(accepted.load(Ordering::SeqCst), 1);
     }
 }
+
+/// The root element sent when there is no server-rendered body: the page object as JSON in the
+/// `data-page` attribute, which the client reads to render the page itself.
+///
+/// The JSON is escaped for an HTML attribute. Page data holds the request's URL, props that echo
+/// what the visitor sent and arbitrary content; written raw, the first apostrophe in it would end
+/// the attribute, the client could no longer parse the page, and whatever followed would be
+/// parsed as markup.
+#[cfg(any(
+    feature = "vite-template-resolver",
+    feature = "vite-hbs-template-resolver"
+))]
+pub(crate) fn page_container(page: &InertiaPage<'_>) -> Result<String, InertiaError> {
+    let json = serde_json::to_string(page).map_err(|_| {
+        InertiaError::SerializationError(format!("Failed to serialize view_data.page: {:?}", page))
+    })?;
+
+    Ok(format!(
+        "<div id='app' data-page='{}'></div>\n",
+        escape_attribute(&json)
+    ))
+}
+
+/// Escapes `value` for use inside a quoted HTML attribute, whichever quote delimits it.
+#[cfg(any(
+    feature = "vite-template-resolver",
+    feature = "vite-hbs-template-resolver"
+))]
+fn escape_attribute(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len() + value.len() / 4);
+    for character in value.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}

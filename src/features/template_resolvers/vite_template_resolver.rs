@@ -4,7 +4,7 @@
 //!
 //! [`ViteHBSTemplateResolver`]: crate::features::template_resolvers::ViteHBSTemplateResolver
 #![allow(deprecated)]
-use crate::{template_resolver::TemplateResolver, InertiaError, ViewData};
+use crate::{template_resolver::TemplateResolver, utils::page_container, InertiaError, ViewData};
 use async_trait::async_trait;
 use regex::Regex;
 use serde_json::{to_value, Map, Value};
@@ -80,18 +80,7 @@ impl TemplateResolver for ViteTemplateResolver {
                 html = html.replace("@inertia::head", &ssr.get_head());
             }
             None => {
-                let stringified_page: Result<String, serde_json::Error> =
-                    serde_json::to_string(&view_data.page);
-
-                if stringified_page.is_err() {
-                    return Err(InertiaError::SerializationError(format!(
-                        "Failed to serialize view_data.page: {:?}",
-                        &view_data.page
-                    )));
-                }
-
-                let stringified_page = stringified_page.unwrap();
-                let container = format!("<div id='app' data-page='{}'></div>\n", stringified_page,);
+                let container = page_container(&view_data.page)?;
 
                 html = html.replace("@inertia::body", &container);
                 html = html.replace("@inertia::head", "");
